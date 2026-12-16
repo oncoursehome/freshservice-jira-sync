@@ -1,0 +1,43 @@
+{
+  "body": {
+    "webhookEvent": "jira:issue_updated",
+    "issue": {
+      "key": "PE-25885",
+      "id": "234722",
+      "fields": {
+        "project": {
+          "key": "PE",
+          "name": "Platform Engineering"
+        },
+        "status": {
+          "name": "Done",
+          "id": "10052"
+        },
+        "labels": ["freshservice-sync", "fs-ticket-198254"],
+        "summary": "[FS-198254] [P1] High Memory Alert"
+      }
+    },
+    "changelog": {
+      "id": "123456",
+      "items": [
+        {
+          "field": "status",
+          "fieldtype": "jira",
+          "fieldId": "status",
+          "from": "10213",
+          "fromString": "In Progress",
+          "to": "10052",
+          "toString": "Done"
+        }
+      ]
+    },
+    "user": {
+      "displayName": "John Doe",
+      "emailAddress": "john.doe@example.com"
+    }
+  },
+  "headers": {
+    "Content-Type": "application/json",
+    "X-Atlassian-Webhook-Identifier": "test-webhook"
+  }
+}

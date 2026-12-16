@@ -1,0 +1,40 @@
+{
+  "body": {
+    "webhookEvent": "comment_created",
+    "issue": {
+      "key": "PE-25885",
+      "id": "234722",
+      "fields": {
+        "project": {
+          "key": "PE"
+        },
+        "labels": ["freshservice-sync", "fs-ticket-198254"]
+      }
+    },
+    "comment": {
+      "id": "10001",
+      "author": {
+        "accountId": "123456",
+        "displayName": "John Doe",
+        "emailAddress": "john.doe@example.com"
+      },
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "This is a test comment from Jira that should sync to Freshservice."
+              }
+            ]
+          }
+        ]
+      },
+      "created": "2026-12-16T15:30:00.000+0000",
+      "updated": "2026-12-16T15:30:00.000+0000"
+    }
+  }
+}

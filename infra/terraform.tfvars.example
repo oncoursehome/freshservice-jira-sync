@@ -1,0 +1,7 @@
+# Copy this file to terraform.tfvars and customize
+
+aws_region            = "us-east-1"
+environment           = "prod"
+jira_project_key      = "PE"
+freshservice_base_url = "https://oncoursehome.freshservice.com"
+alarm_sns_topic_arn   = ""  # Optional: SNS topic for CloudWatch alarms
