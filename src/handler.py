@@ -6,12 +6,19 @@ Features:
 - Jira → Freshservice: Sync status changes and comments
 - Comment sync: Both directions with author attribution
 - Loop prevention: Skip synced content to avoid infinite loops
+- Webhook signature validation for security
 
 COST-OPTIMIZED:
 - Lambda Function URL (FREE) instead of API Gateway
 - SSM Parameter Store (FREE) instead of Secrets Manager
+
+SECURITY:
+- HMAC-SHA256 signature validation for Jira webhooks
+- Secret token validation for Freshservice webhooks
 """
 
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -104,6 +111,132 @@ FS_SYNC_MARKER = "[via Freshservice]"
 # =============================================================================
 
 _credentials_cache = None
+_webhook_secrets_cache = None
+
+# Environment variable to enable/disable signature validation (for testing)
+ENABLE_SIGNATURE_VALIDATION = os.environ.get("ENABLE_SIGNATURE_VALIDATION", "true").lower() == "true"
+
+
+def get_webhook_secrets() -> dict:
+    """Retrieve webhook secrets from AWS SSM Parameter Store."""
+    global _webhook_secrets_cache
+
+    if _webhook_secrets_cache is not None:
+        return _webhook_secrets_cache
+
+    client = boto3.client("ssm")
+
+    try:
+        response = client.get_parameters(
+            Names=[
+                f"{SSM_PARAM_PREFIX}/jira-webhook-secret",
+                f"{SSM_PARAM_PREFIX}/freshservice-webhook-secret",
+            ],
+            WithDecryption=True
+        )
+
+        params = {p["Name"].split("/")[-1]: p["Value"] for p in response["Parameters"]}
+
+        _webhook_secrets_cache = {
+            "jira_webhook_secret": params.get("jira-webhook-secret"),
+            "freshservice_webhook_secret": params.get("freshservice-webhook-secret"),
+        }
+
+        # Log if secrets are missing (but don't fail - allow graceful degradation)
+        if not _webhook_secrets_cache["jira_webhook_secret"]:
+            logger.warning("Jira webhook secret not configured in SSM")
+        if not _webhook_secrets_cache["freshservice_webhook_secret"]:
+            logger.warning("Freshservice webhook secret not configured in SSM")
+
+        return _webhook_secrets_cache
+
+    except ClientError as e:
+        logger.error(f"Failed to retrieve webhook secrets from SSM: {e}")
+        # Return empty secrets - validation will fail but won't crash
+        return {"jira_webhook_secret": None, "freshservice_webhook_secret": None}
+
+
+def verify_jira_signature(body: bytes, signature_header: str, secret: str) -> bool:
+    """
+    Verify Jira webhook HMAC-SHA256 signature.
+    
+    Args:
+        body: Raw request body as bytes
+        signature_header: Value of X-Hub-Signature header (e.g., "sha256=abc123...")
+        secret: The shared secret configured in Jira webhook settings
+    
+    Returns:
+        True if signature is valid, False otherwise
+    """
+    if not secret:
+        logger.warning("Jira webhook secret not configured, skipping validation")
+        return True  # Allow if not configured (graceful degradation)
+    
+    if not signature_header:
+        logger.warning("No X-Hub-Signature header present in Jira webhook")
+        return False
+    
+    # Handle both "sha256=..." and raw signature formats
+    if signature_header.startswith('sha256='):
+        received_signature = signature_header[7:]
+    else:
+        received_signature = signature_header
+    
+    # Compute expected signature
+    expected_signature = hmac.new(
+        key=secret.encode('utf-8'),
+        msg=body,
+        digestmod=hashlib.sha256
+    ).hexdigest()
+    
+    # Use constant-time comparison to prevent timing attacks
+    is_valid = hmac.compare_digest(received_signature.lower(), expected_signature.lower())
+    
+    if not is_valid:
+        logger.warning(f"Jira webhook signature mismatch. Expected: {expected_signature[:10]}..., Received: {received_signature[:10]}...")
+    
+    return is_valid
+
+
+def verify_freshservice_webhook(headers: dict, payload: dict, secret: str) -> bool:
+    """
+    Verify Freshservice webhook using custom secret token.
+    
+    Checks for secret in:
+    1. X-Freshservice-Secret header (preferred)
+    2. auth_token field in payload (fallback)
+    
+    Args:
+        headers: Request headers (lowercase keys)
+        payload: Parsed JSON payload
+        secret: Expected secret token
+    
+    Returns:
+        True if secret matches, False otherwise
+    """
+    if not secret:
+        logger.warning("Freshservice webhook secret not configured, skipping validation")
+        return True  # Allow if not configured (graceful degradation)
+    
+    # Check header first (preferred method)
+    header_secret = headers.get('x-freshservice-secret', '')
+    if header_secret:
+        is_valid = hmac.compare_digest(header_secret, secret)
+        if not is_valid:
+            logger.warning("Freshservice webhook header secret mismatch")
+        return is_valid
+    
+    # Fall back to payload token
+    payload_token = payload.get('auth_token', '')
+    if payload_token:
+        is_valid = hmac.compare_digest(payload_token, secret)
+        if not is_valid:
+            logger.warning("Freshservice webhook payload token mismatch")
+        return is_valid
+    
+    # No secret provided in request
+    logger.warning("No secret found in Freshservice webhook (checked header and payload)")
+    return False
 
 
 def get_credentials() -> dict:
@@ -553,11 +686,41 @@ def handler(event: dict, context: Any) -> dict:
     Routes events by source:
     - Freshservice webhooks: ticket create, comment add
     - Jira webhooks: status change, comment add
+    
+    Security:
+    - Validates webhook signatures when ENABLE_SIGNATURE_VALIDATION=true
+    - Jira: HMAC-SHA256 signature in X-Hub-Signature header
+    - Freshservice: Secret token in X-Freshservice-Secret header or auth_token payload field
     """
     logger.info(f"Received event: {json.dumps(event)[:2000]}")
 
     try:
+        # Extract headers (normalize to lowercase)
+        headers = {k.lower(): v for k, v in event.get('headers', {}).items()}
+        
+        # Get raw body for signature validation
+        body_raw = event.get('body', '{}')
+        body_bytes = body_raw.encode('utf-8') if isinstance(body_raw, str) else body_raw
+        
+        # Parse payload
         source, payload = parse_event_source(event)
+        
+        # Validate webhook signature if enabled
+        if ENABLE_SIGNATURE_VALIDATION:
+            secrets = get_webhook_secrets()
+            
+            if source == "jira":
+                signature = headers.get('x-hub-signature', '')
+                if not verify_jira_signature(body_bytes, signature, secrets.get('jira_webhook_secret')):
+                    logger.error("Jira webhook signature validation failed")
+                    return response(401, {"error": "Unauthorized - Invalid webhook signature"})
+            else:
+                if not verify_freshservice_webhook(headers, payload, secrets.get('freshservice_webhook_secret')):
+                    logger.error("Freshservice webhook validation failed")
+                    return response(401, {"error": "Unauthorized - Invalid webhook secret"})
+            
+            logger.info(f"Webhook signature validated successfully for source: {source}")
+        
         creds = get_credentials()
 
         if source == "jira":

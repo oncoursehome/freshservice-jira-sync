@@ -27,3 +27,9 @@ variable "alarm_sns_topic_arn" {
   type        = string
   default     = ""
 }
+
+variable "enable_signature_validation" {
+  description = "Enable webhook signature validation for security"
+  type        = bool
+  default     = true
+}

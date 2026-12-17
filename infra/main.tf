@@ -107,6 +107,37 @@ resource "aws_ssm_parameter" "freshservice_api_key" {
   }
 }
 
+# Webhook Secrets for Signature Validation
+resource "aws_ssm_parameter" "jira_webhook_secret" {
+  name        = "/freshservice-jira-sync/jira-webhook-secret"
+  description = "HMAC secret for validating Jira webhook signatures"
+  type        = "SecureString"
+  value       = "PLACEHOLDER_SET_VIA_CLI"
+  
+  lifecycle {
+    ignore_changes = [value]
+  }
+  
+  tags = {
+    Name = "freshservice-jira-sync-jira-webhook-secret"
+  }
+}
+
+resource "aws_ssm_parameter" "freshservice_webhook_secret" {
+  name        = "/freshservice-jira-sync/freshservice-webhook-secret"
+  description = "Secret token for validating Freshservice webhook requests"
+  type        = "SecureString"
+  value       = "PLACEHOLDER_SET_VIA_CLI"
+  
+  lifecycle {
+    ignore_changes = [value]
+  }
+  
+  tags = {
+    Name = "freshservice-jira-sync-freshservice-webhook-secret"
+  }
+}
+
 # IAM Role for Lambda
 resource "aws_iam_role" "lambda_role" {
   name = "freshservice-jira-sync-lambda-role"
@@ -217,9 +248,10 @@ resource "aws_lambda_function" "sync_function" {
   
   environment {
     variables = {
-      SSM_PARAM_PREFIX      = "/freshservice-jira-sync"
-      JIRA_PROJECT_KEY      = var.jira_project_key
-      FRESHSERVICE_BASE_URL = var.freshservice_base_url
+      SSM_PARAM_PREFIX             = "/freshservice-jira-sync"
+      JIRA_PROJECT_KEY             = var.jira_project_key
+      FRESHSERVICE_BASE_URL        = var.freshservice_base_url
+      ENABLE_SIGNATURE_VALIDATION  = var.enable_signature_validation ? "true" : "false"
     }
   }
   
